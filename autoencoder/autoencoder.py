@@ -3,6 +3,7 @@ import numpy as np
 import keras
 from keras import layers
 from keras import ops
+import tensorflow as tf
 
 #features per evento
 input_dim=56
@@ -10,6 +11,10 @@ input_dim=56
 #latent space
 latent_dim=8
 
+
+###########################################################
+# DEFINIZIONE CLASSI #
+###########################################################
 
 #definisco la classe che usa z_mean e z_log_var per generare il vettore latente z. 
 class Sampling(layers.Layer):
@@ -31,6 +36,73 @@ class Sampling(layers.Layer):
         
         #reparametrizatin trick formula
         return z_mean + ops.exp(0.5*z_log_var) * epsilon 
+
+
+#deinisco la classe VAE
+class VAE(keras.Model):
+    def __init__(self, encoder, decoder, **kwargs):
+        super().__init__(**kwargs)
+
+        self.encoder=encoder
+        self.decoder=decoder
+        
+        #calcola la media dei valori della loss resgistrati durante l'addestramento --> 3 trackers perchè: L_tot = L_rec + betaL_kl
+        self.total_loss_tracker = keras.metrics.Mean(name="total_loss")
+
+        self.rec_loss_tracker = keras.metrics.Mean(name="rec_loss")
+
+        self.kl_loss_tracker=keras.metrics.Mean(name="kl_loss")
+
+    @property
+    def metrics(self):
+        return [self.total_loss_tracker,
+                self.rec_loss_tracker,
+                self.kl_loss_tracker,]
+
+     
+    #definisce cosa deve succedere ad ogni step di addestramento
+    def train_step(self, data):
+
+        #GradientTape ci fa ottenere le derivate attraverso la differenziazione automatica
+        with tf.GradientTape() as tape:
+
+            ###FORWARD PROPAGATION### 
+            #--> encoder riceve x (dim=256x8) e rstituisce 3 tensori || training = true --> modello in modalità addestramento
+            z_mean, z_log_var, z = self.encoder(data, training=True)
+
+            #passo il vettore latente z al decoder --> da dim=256x8 --> dim=256x56
+            recostruction = self.decoder(z, training = True)
+
+            #sottraiamo le variabili ricostruite da quelle originali, eleviamo al quadrato la differenza, sommiamo gli errori sulle variaibli di ciascun evento
+            #infine calcoliamo la media dei diversi eventi presenti nella batch
+            recostruction_loss =ops.mean(ops.sum(ops.square(data- recostruction), axis = 1))
+
+            #formula per kl divergence: confronto tra distribuzione normale multidimensionale e una normale standard
+            kl_loss = -0.5* ( 1 + z_log_var - ops.square(z_mean) - ops.exp(z_log_var))
+
+            #somma dei contributi delle 8 dimensioni latenti e calcoliamo la media sul batch
+            kl_loss = ops.mean(ops.sum(kl_loss, axis=1))
+
+            total_loss= recostruction_loss + kl_loss
+
+
+        ###BACKWARD PROPAGATION###
+        #tape.gradient calcola le derovate della loss (vogliamo minimizzare total_loss), self.trainable_weights = contiene i pesi e i bias del VAE
+        grads = tape.gradient(total_loss, self.trainable_weights)
+
+        #aggiornamento dei pesi con optimizer: utilizza i gradienti per decidere come aggiornare i pesi
+        self.optimizer.apply_gradients(zip(grads,self.trainable_weights))
+
+        #aggiorniamo i loss tracker: monitorano l'andamento dell'addestramento
+        self.total_loss_tracker.update_state(total_loss)
+        self.rec_loss_tracker.update_state(recostruction_loss)
+        self.kl_loss_tracker.update_state(kl_loss)
+
+        
+        #questo dizionario permette a keras di mostrare le metriche duranti i fit()
+        return {"loss": self.total_loss_tracker.result(),
+                "recostruction_loss": self.reconstruction_loss_tracker.result()
+                "kl_loss": self.kl_loss_tracker.result()}
 
 
 
