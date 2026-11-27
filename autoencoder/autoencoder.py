@@ -4,6 +4,8 @@ import keras
 from keras import layers
 from keras import ops
 import tensorflow as tf
+import matplotlib
+import matplotlib.pyplot as plt
 
 #features per evento
 input_dim=56
@@ -71,11 +73,11 @@ class VAE(keras.Model):
             z_mean, z_log_var, z = self.encoder(data, training=True)
 
             #passo il vettore latente z al decoder --> da dim=256x8 --> dim=256x56
-            recostruction = self.decoder(z, training = True)
+            reconstruction = self.decoder(z, training = True)
 
             #sottraiamo le variabili ricostruite da quelle originali, eleviamo al quadrato la differenza, sommiamo gli errori sulle variaibli di ciascun evento
             #infine calcoliamo la media dei diversi eventi presenti nella batch
-            recostruction_loss =ops.mean(ops.sum(ops.square(data- recostruction), axis = 1))
+            reconstruction_loss =ops.mean(ops.sum(ops.square(data- reconstruction), axis = 1))
 
             #formula per kl divergence: confronto tra distribuzione normale multidimensionale e una normale standard
             kl_loss = -0.5* ( 1 + z_log_var - ops.square(z_mean) - ops.exp(z_log_var))
@@ -83,7 +85,7 @@ class VAE(keras.Model):
             #somma dei contributi delle 8 dimensioni latenti e calcoliamo la media sul batch
             kl_loss = ops.mean(ops.sum(kl_loss, axis=1))
 
-            total_loss= recostruction_loss + kl_loss
+            total_loss= reconstruction_loss + kl_loss
 
 
         ###BACKWARD PROPAGATION###
@@ -95,13 +97,13 @@ class VAE(keras.Model):
 
         #aggiorniamo i loss tracker: monitorano l'andamento dell'addestramento
         self.total_loss_tracker.update_state(total_loss)
-        self.rec_loss_tracker.update_state(recostruction_loss)
+        self.rec_loss_tracker.update_state(reconstruction_loss)
         self.kl_loss_tracker.update_state(kl_loss)
 
         
         #questo dizionario permette a keras di mostrare le metriche duranti i fit()
         return {"loss": self.total_loss_tracker.result(),
-                "recostruction_loss": self.reconstruction_loss_tracker.result()
+                "reconstruction_loss": self.rec_loss_tracker.result(),
                 "kl_loss": self.kl_loss_tracker.result()}
 
 
@@ -131,7 +133,7 @@ z = Sampling()([z_mean, z_log_var])
 
 #creo  il modello
 encoder= keras.Model(inputs=encoder_inputs,
-                     outputs=[z_mean, z_log_var, x],
+                     outputs=[z_mean, z_log_var, z],
                      name="encoder")
 
 
@@ -160,6 +162,82 @@ decoder = keras.Model(latent_inputs, decoder_outputs, name="decoder")
 decoder.summary()
 
 
-x_rec=decoder(z_test)
-print("Shape input dec:",  z_test.shape)
-print("Shape out_put dec:", x_rec.shape)
+
+##########################################
+# VAE #
+#########################################
+vae= VAE(encoder, decoder)
+
+vae.compile(optimizer=keras.optimizers.Adam(learning_rate=0.001))
+
+# ==========================================
+# TEST DATASET
+# ==========================================
+
+x_train_test = np.random.random(
+    (1000, input_dim)
+).astype("float32")
+
+print("Shape training dataset:", x_train_test.shape)
+
+# ==========================================
+# TEST TRAINING
+# ==========================================
+
+history = vae.fit(
+    x_train_test,
+    epochs=10,
+    batch_size=32)
+
+total_loss=history.history["loss"]
+reconstruction_loss=history.history["reconstruction_loss"]
+kl_loss=history.history["kl_loss"]
+epochs=range(1, len(total_loss) +1)
+
+
+# ==========================================
+# LEARNING CURVES
+# ==========================================
+
+fig, axes = plt.subplots(1, 3, figsize=(18, 5))
+
+# Total loss
+axes[0].plot(
+    epochs, total_loss,
+    color="blue", marker="o"
+)
+axes[0].set_title("Total Loss")
+axes[0].set_xlabel("Epoch")
+axes[0].set_ylabel("Loss")
+axes[0].grid(alpha=0.3)
+
+# Reconstruction loss
+axes[1].plot(
+    epochs, reconstruction_loss,
+    color="green", marker="o"
+)
+axes[1].set_title("Reconstruction Loss")
+axes[1].set_xlabel("Epoch")
+axes[1].set_ylabel("Loss")
+axes[1].grid(alpha=0.3)
+
+# KL divergence
+axes[2].plot(
+    epochs, kl_loss,
+    color="red", marker="o"
+)
+axes[2].set_title("KL Divergence")
+axes[2].set_xlabel("Epoch")
+axes[2].set_ylabel("Loss")
+axes[2].grid(alpha=0.3)
+
+plt.tight_layout()
+
+plt.savefig(
+    "learning_curves.png",
+    dpi=300,
+    bbox_inches="tight"
+)
+
+plt.close(fig)
+
